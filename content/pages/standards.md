@@ -1,7 +1,7 @@
 ---
 title: Editorial standards
 summary: How Pakistan Resolve chooses sources, labels claims, handles uncertainty and makes corrections.
-updated: 2026-10-15
+updated: 2026-12-21
 ---
 
 ## Content status labels
@@ -14,7 +14,7 @@ Every system, explainer and glossary term carries a status.
 | **Reviewed** | Claims have been checked against the cited sources by someone other than the author. |
 | **Published** | Reviewed, and considered ready as a reference. |
 
-The build refuses to mark a page Reviewed or Published unless it lists at least one cited source.
+The build refuses to mark a page Reviewed or Published unless it lists at least one cited source with a publisher and a real web address. It also refuses those labels while a “research needed” box remains, while any listed institution is still unverified, or while the page still carries a draft note.
 
 ## Four kinds of statement
 
@@ -51,7 +51,7 @@ Where practical, sources are preferred in this order:
 
 An official source is not automatically complete or neutral, especially where an institution has its own interests.
 
-Source lists separate **Cited sources** (claims on the page rest on them) from **Where to look**, which are starting points for research that have not yet been checked. A site listed under *Where to look* has not been used to verify anything.
+Source lists separate **Cited sources** (claims on the page rest on them) from **Where to look**, which are starting points for research that have not yet been checked. A site listed under *Where to look* has not been used to verify anything. Glossary terms show their draft note and source list on the glossary page, including when no source has been cited yet.
 
 ## Figures
 

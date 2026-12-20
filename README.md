@@ -69,10 +69,10 @@ Values must stay on one line. Quote values that contain `#` or start with `[`.
 | `figures` | systems | List of `label`, `value`, `unit`, `period`, `source`, optional `source_url`, `note`. **All five required.** Omit if you have no verified figures |
 | `planned_data` | systems | Plain list of data notes you intend to add; shown while `figures` is empty |
 | `question`, `short_answer`, `takeaways` | explainers | The question, a two-sentence answer, and bullet takeaways |
-| `sources` | all | List of `title`, `status` (`cited` or `to-collect`), and optional `url`, `publisher`, `type`, `date`, `note` |
+| `sources` | all | List of `title`, `status` (`cited` or `to-collect`), `url`, `publisher`, `type`, `date`, `note`. A `cited` source must have a real `https://` URL and a publisher |
 | `draft_note` | all | Optional custom text for the draft banner |
 
-Source `type` is one of `primary`, `research`, `journalism`, `commentary`.
+Source `type` is one of `primary`, `research`, `journalism`, `commentary`. Field names are checked against an allowed list, including nested source, figure, institution and flow fields, so a spelling mistake such as `sorces` fails the build instead of being silently ignored. New content starts with `sources: []` and a commented example; never use a placeholder source address.
 
 ### Markdown extras
 
@@ -89,11 +89,13 @@ Use these boxes so readers can tell facts, official positions, analysis and prop
 ### Moving a page from draft to reviewed
 
 1. Replace every `todo` box with sourced text.
-2. For each claim, move the supporting source to `status: cited` with `url` and `publisher`.
-3. Have someone other than the author check claims against the sources.
-4. Set `status: reviewed` and update `updated`.
+2. For each claim, move the supporting source to `status: cited` with a real `https://` `url` and a `publisher`.
+3. Check every listed institution against its mandate or another primary source and set its `status: verified`.
+4. Remove `draft_note`.
+5. Have someone other than the author check claims against the sources.
+6. Set `status: reviewed` and update `updated`.
 
-The build **fails** if a page is Reviewed or Published without a cited source, if a figure lacks unit, period or source, if a related slug does not exist, or if an internal link or anchor is broken.
+The build **fails** if a Reviewed or Published page has no cited source, still contains a `todo` box, still lists an unverified institution, or still carries a `draft_note`. It also fails if a cited source lacks a URL or publisher, a source or figure URL is not `https://` or is a placeholder address, a front-matter field name is unknown, a `[[glossary]]` link names an unknown term, a figure lacks unit, period or source, a related slug does not exist, or an internal link or anchor is broken.
 
 ## Configuration
 

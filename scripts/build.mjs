@@ -65,7 +65,7 @@ function loadDir(kind) {
         fail(`${file}: ${e.message}`);
         parsed = { data: {}, body: '' };
       }
-      const item = { ...parsed.data, kind, slug, file, body: parsed.body };
+      const item = { ...parsed.data, kind, slug, file, body: parsed.body, fields: Object.keys(parsed.data) };
       item.url =
         kind === 'glossary' ? `/glossary/#${slug}` : kind === 'page' ? `/${slug}/` : `/${KINDS[kind].dir}/${slug}/`;
       return item;
@@ -104,9 +104,57 @@ function validate() {
     glossary: ['title', 'summary', 'status', 'updated'],
     page: ['title', 'summary', 'updated'],
   };
+  // A closed field list catches spelling mistakes. Without it, a field such as
+  // "sorces" would be silently ignored and the page would lose its sources.
+  const commonFields = [
+    'title', 'summary', 'topic', 'status', 'published', 'updated', 'draft_note',
+    'related_systems', 'related_explainers', 'related_institutions', 'glossary', 'sources',
+  ];
+  const allowedFields = {
+    system: [...commonFields, 'why', 'flow', 'flow_note', 'institutions', 'figures', 'planned_data'],
+    explainer: [...commonFields, 'question', 'short_answer', 'takeaways'],
+    institution: commonFields,
+    glossary: commonFields,
+    page: ['title', 'summary', 'published', 'updated', 'draft_note', 'sources'],
+  };
+  const nestedFields = {
+    flow: ['label', 'note'],
+    institutions: ['name', 'type', 'role', 'status'],
+    figures: ['label', 'value', 'unit', 'period', 'source', 'source_url', 'note'],
+    sources: ['title', 'url', 'publisher', 'type', 'status', 'date', 'note'],
+  };
+  const checkFields = (where, label, entries, allowed) => {
+    for (const entry of arr(entries)) {
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+        fail(`${where}: each ${label} entry must be a list item with named fields`);
+        continue;
+      }
+      for (const field of Object.keys(entry)) {
+        if (!allowed.includes(field)) fail(`${where}: unknown ${label} field "${field}" (check the spelling)`);
+      }
+    }
+  };
+  const checkHttpsUrl = (where, label, value) => {
+    if (!value) return;
+    let url;
+    try {
+      url = new URL(String(value));
+    } catch {
+      fail(`${where}: ${label} is not a valid URL: "${value}"`);
+      return;
+    }
+    if (url.protocol !== 'https:') fail(`${where}: ${label} must start with https:// : "${value}"`);
+    if (['example.com', 'example.net', 'example.org'].includes(url.hostname)) {
+      fail(`${where}: ${label} is still a placeholder address: "${value}"`);
+    }
+  };
+
   for (const it of all) {
     const where = it.file;
     for (const f of required[it.kind]) if (!it[f]) fail(`${where}: missing required field "${f}"`);
+    for (const f of it.fields || []) {
+      if (!allowedFields[it.kind].includes(f)) fail(`${where}: unknown field "${f}" (check the spelling)`);
+    }
     if (it.kind !== 'page' && it.status && !STATUS[it.status]) fail(`${where}: status must be draft | reviewed | published`);
     for (const f of ['published', 'updated']) if (it[f] && !isoDate(it[f])) fail(`${where}: "${f}" must be YYYY-MM-DD`);
 
@@ -119,21 +167,49 @@ function validate() {
       for (const slug of arr(it[field])) if (!lookup[kind].has(slug)) fail(`${where}: ${field} refers to unknown ${kind} "${slug}"`);
     }
 
+    for (const [field, allowed] of Object.entries(nestedFields)) checkFields(where, field, it[field], allowed);
+
     for (const s of arr(it.sources)) {
+      if (!s || typeof s !== 'object') continue;
       if (!s.title) fail(`${where}: a source is missing "title"`);
       if (!['cited', 'to-collect'].includes(s.status)) fail(`${where}: source "${s.title}" needs status: cited | to-collect`);
-      if (s.status === 'cited' && (!s.url || !s.publisher)) warn(`${where}: cited source "${s.title}" should have url and publisher`);
+      if (s.status === 'cited' && !s.url) fail(`${where}: cited source "${s.title}" is missing "url"`);
+      if (s.status === 'cited' && !s.publisher) fail(`${where}: cited source "${s.title}" is missing "publisher"`);
       if (s.type && !SOURCE_TYPES[s.type]) fail(`${where}: source "${s.title}" has unknown type "${s.type}"`);
+      if (s.date && !isoDate(s.date)) fail(`${where}: source "${s.title}" date must be YYYY-MM-DD`);
+      checkHttpsUrl(where, `source "${s.title}" url`, s.url);
     }
-    const cited = arr(it.sources).filter((s) => s.status === 'cited');
-    if ((it.status === 'reviewed' || it.status === 'published') && it.kind !== 'page' && cited.length === 0) {
-      fail(`${where}: status "${it.status}" requires at least one cited source`);
+    const cited = arr(it.sources).filter((s) => s && s.status === 'cited');
+
+    for (const x of arr(it.institutions)) {
+      if (!x || typeof x !== 'object') continue;
+      if (!x.name) fail(`${where}: an institution is missing "name"`);
+      if (!['verified', 'unverified'].includes(x.status)) {
+        fail(`${where}: institution "${x.name || '?'}" needs status: verified | unverified`);
+      }
+    }
+
+    // Reviewed and Published are promises to the reader. The build therefore
+    // refuses those labels while known research gaps remain on the page.
+    if ((it.status === 'reviewed' || it.status === 'published') && it.kind !== 'page') {
+      if (cited.length === 0) fail(`${where}: status "${it.status}" requires at least one cited source`);
+      if (/^:::\s*todo\b/m.test(it.body)) {
+        fail(`${where}: status "${it.status}" is not allowed while a ::: todo research box remains`);
+      }
+      for (const x of arr(it.institutions)) {
+        if (x && x.status !== 'verified') {
+          fail(`${where}: status "${it.status}" is not allowed while institution "${x.name || '?'}" is unverified`);
+        }
+      }
+      if (it.draft_note) fail(`${where}: remove "draft_note" before setting status "${it.status}"`);
     }
 
     for (const f of arr(it.figures)) {
+      if (!f || typeof f !== 'object') continue;
       for (const k of ['label', 'value', 'unit', 'period', 'source']) {
         if (f[k] === undefined || f[k] === '') fail(`${where}: figure "${f.label || '?'}" is missing "${k}" (every figure needs value, unit, period and source)`);
       }
+      checkHttpsUrl(where, `figure "${f.label || '?'}" source_url`, f.source_url);
     }
   }
 }
@@ -142,7 +218,9 @@ function validate() {
 
 const ctx = {
   term: (slug) => lookup.glossary.get(slug),
-  warn: (m) => warn(`${ctx.current || ''}: ${m}`),
+  // The Markdown renderer reports unknown [[glossary]] links through warn().
+  // Treat them as build errors so unfinished markup cannot reach readers.
+  warn: (m) => fail(`${ctx.current || 'content'}: ${m}`),
 };
 function md(item) {
   ctx.current = item.file;
@@ -300,7 +378,7 @@ function figuresBlock(it) {
   return `<section id="data-and-evidence" class="block"><h2>Data and evidence</h2>${inner}</section>`;
 }
 
-function sourcesBlock(it) {
+function sourceLists(it, headingLevel = 3) {
   const src = arr(it.sources);
   const cited = src.filter((s) => s.status === 'cited');
   const todo = src.filter((s) => s.status !== 'cited');
@@ -309,15 +387,17 @@ function sourcesBlock(it) {
     const t = s.url ? `<a class="external" rel="noopener" href="${esc(s.url)}">${esc(s.title)}</a>` : esc(s.title);
     return `<li>${t}${bits ? `<br><span class="muted small">${bits}</span>` : ''}${s.note ? `<br><span class="small">${esc(s.note)}</span>` : ''}</li>`;
   };
-  let html = `<section id="sources" class="block"><h2>Sources and further reading</h2>`;
-  html += cited.length
-    ? `<h3>Cited sources</h3><ol class="sources">${cited.map(fmt).join('')}</ol>`
-    : `<div class="notice notice-draft"><strong>No sources cited yet.</strong> Treat everything on this page as unverified until sources are listed here.</div>`;
+  let html = cited.length
+    ? `<h${headingLevel}>Cited sources</h${headingLevel}><ol class="sources">${cited.map(fmt).join('')}</ol>`
+    : `<div class="notice notice-draft"><strong>No sources cited yet.</strong> Treat this as unverified until sources are listed here.</div>`;
   if (todo.length) {
-    html += `<h3>Where to look (not yet cited)</h3><p class="muted small">Starting points for research. Listing a site here does not mean any claim on this page has been checked against it.</p><ul class="sources">${todo.map(fmt).join('')}</ul>`;
+    html += `<h${headingLevel}>Where to look (not yet cited)</h${headingLevel}><p class="muted small">Starting points for research. Listing a site here does not mean any claim has been checked against it.</p><ul class="sources">${todo.map(fmt).join('')}</ul>`;
   }
-  html += `<p class="small"><a href="/corrections/?page=${encodeURIComponent(it.url)}">Report an error or suggest a source for this page</a></p></section>`;
   return html;
+}
+
+function sourcesBlock(it) {
+  return `<section id="sources" class="block"><h2>Sources and further reading</h2>${sourceLists(it)}<p class="small"><a href="/corrections/?page=${encodeURIComponent(it.url)}">Report an error or suggest a source for this page</a></p></section>`;
 }
 
 function relatedBlock(it) {
@@ -428,11 +508,12 @@ ${
 
 function systemPage(s) {
   const { html, toc } = md(s);
+  const related = relatedBlock(s);
   const tocEntries = [
     ...toc,
     ...(arr(s.institutions).length ? [{ id: 'key-institutions', text: 'Key institutions' }] : []),
     { id: 'data-and-evidence', text: 'Data and evidence' },
-    { id: 'related', text: 'Related reading' },
+    ...(related ? [{ id: 'related', text: 'Related reading' }] : []),
     { id: 'sources', text: 'Sources and further reading' },
   ];
   const main = `<div class="wrap page-head">
@@ -451,7 +532,7 @@ function systemPage(s) {
     <div class="prose">${html}</div>
     ${institutionsBlock(s)}
     ${figuresBlock(s)}
-    ${relatedBlock(s)}
+    ${related}
     ${sourcesBlock(s)}
   </article>
 </div>`;
@@ -461,10 +542,11 @@ function systemPage(s) {
 function explainerPage(e) {
   const { html, toc } = md(e);
   const takeaways = arr(e.takeaways);
+  const related = relatedBlock(e);
   const tocEntries = [
     ...toc,
     ...(takeaways.length ? [{ id: 'key-takeaways', text: 'Key takeaways' }] : []),
-    { id: 'related', text: 'Related reading' },
+    ...(related ? [{ id: 'related', text: 'Related reading' }] : []),
     { id: 'sources', text: 'Sources and further reading' },
   ];
   const main = `<div class="wrap page-head">
@@ -481,7 +563,7 @@ function explainerPage(e) {
     <section class="short-answer"><h2 class="h-sm">Short answer</h2><p>${inline(e.short_answer, ctx)}</p></section>
     <div class="prose">${html}</div>
     ${takeaways.length ? `<section id="key-takeaways" class="block"><h2>Key takeaways</h2><ul>${takeaways.map((t) => `<li>${inline(t, ctx)}</li>`).join('')}</ul></section>` : ''}
-    ${relatedBlock(e)}
+    ${related}
     ${sourcesBlock(e)}
   </article>
 </div>`;
@@ -586,8 +668,11 @@ function glossaryPage() {
             return `<article class="term-entry" id="${g.slug}">
   <h2>${esc(g.title)} ${badge(g.status || 'draft')}</h2>
   <p class="term-def">${esc(g.summary)}</p>
+  ${draftBanner(g)}
   <div class="prose">${html}</div>
   ${sys.length ? `<p class="small">Appears in: ${sys.map((s) => `<a href="${s.url}">${esc(s.title)}</a>`).join(', ')}</p>` : ''}
+  <h3>Sources</h3>
+  ${sourceLists(g, 4)}
 </article>`;
           })
           .join('\n')
